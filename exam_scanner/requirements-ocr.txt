@@ -1,0 +1,2 @@
+# Ixtiyoriy, aniqroq ism OCR (katta: torch). Bo'lmasa tesseract (Dockerfile'da) ishlatiladi.
+easyocr>=1.7

@@ -1,0 +1,85 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build: .
+    env_file: .env
+    # Bo'sh bazani yaratadi yoki eski (90 savol/6 xonali ID) bazani ma'lumotlarni saqlab yangilaydi. Qo'lda hech narsa shart emas.
+    command: ["python", "-m", "database.init_db"]
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: ["uvicorn", "backend.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    volumes:
+      - storage:/app/storage
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  worker:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: ["arq", "backend.workers.tasks.WorkerSettings"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    volumes:
+      - storage:/app/storage
+    # Yuklama oshsa: docker compose up -d --scale worker=4
+
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    command: ["python", "-m", "bot.main"]
+    volumes:
+      - storage:/app/storage
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  # Cloudflare "quick tunnel": domen va VPS kerak emas, https URL beradi.
+  # Har qayta ishga tushganda URL o'zgaradi; bot uni /quicktunnel orqali o'zi oladi.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "--url", "http://api:8000"]
+    depends_on:
+      - api
+
+volumes:
+  storage:
+  pgdata:
+  redisdata:
